@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Solar Tracker Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        .card { @apply bg-slate-800 p-6 rounded-xl shadow-lg border border-slate-700 text-white; }
+        .metric-label { @apply text-sm font-medium text-slate-400; }
+        .metric-value { @apply text-2xl font-bold mt-1 text-slate-100; }
+        canvas { max-height: 150px; }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen font-sans">
+
+    <header class="bg-slate-900 border-b border-slate-800 px-6 py-4 flex justify-between items-center">
+        <div class="flex items-center gap-3">
+            <span class="text-amber-400 text-3xl">☀️</span>
+            <h1 class="text-xl font-bold tracking-wide">Solar Tracker</h1>
+        </div>
+        <div class="flex items-center gap-2 text-sm bg-slate-800 px-3 py-1.5 rounded-full border border-slate-700">
+            <div id="status-dot" class="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse"></div>
+            <span id="status-text" class="text-slate-300 font-medium">Connecting...</span>
+        </div>
+    </header>
+
+    <main class="p-6 grid grid-cols-1 md:grid-cols-2 gap-6 max-w-7xl mx-auto">
+
+        <section class="card space-y-6">
+            <h2 class="text-lg font-semibold border-b border-slate-700 pb-2 text-amber-400">Solar Generation</h2>
+            
+            <div class="grid grid-cols-2 gap-4">
+                <div class="flex flex-col items-center p-3 bg-slate-850 rounded-lg">
+                    <span class="metric-label">Voltage</span>
+                    <span id="val-voltage" class="metric-value">0.00 V</span>
+                    <div class="w-full h-24 mt-2"><canvas id="gauge-voltage"></canvas></div>
+                </div>
+                <div class="flex flex-col items-center p-3 bg-slate-850 rounded-lg">
+                    <span class="metric-label">Current</span>
+                    <span id="val-current" class="metric-value">0.000 A</span>
+                    <div class="w-full h-24 mt-2"><canvas id="gauge-current"></canvas></div>
+                </div>
+            </div>
+
+            <div>
+                <span class="metric-label flex justify-between"><span>Live Power</span><span id="text-power" class="font-bold text-slate-200">0 W</span></span>
+                <div class="mt-2"><canvas id="chart-power"></canvas></div>
+            </div>
+
+            <div>
+                <span class="metric-label flex justify-between"><span>Accumulated Energy</span><span id="text-watthours" class="font-bold text-slate-200">0 W/s</span></span>
+                <div class="mt-2"><canvas id="chart-watthours"></canvas></div>
+            </div>
+        </section>
+
+        <div class="space-y-6 flex flex-col justify-between">
+            
+            <section class="card">
+                <h2 class="text-lg font-semibold border-b border-slate-700 pb-2 text-emerald-400 mb-4">Battery Status</h2>
+                <div class="grid grid-cols-2 gap-4 items-center">
+                    <div class="flex flex-col items-center">
+                        <span class="metric-label">Battery %</span>
+                        <span id="val-battery" class="metric-value">0%</span>
+                        <div class="w-full h-24 mt-2"><canvas id="gauge-battery"></canvas></div>
+                    </div>
+                    <div class="bg-slate-850 p-4 rounded-lg text-center h-full flex flex-col justify-center">
+                        <span class="metric-label">Active Source</span>
+                        <span id="text-powersource" class="text-xl font-bold mt-2 text-emerald-300">Unknown</span>
+                    </div>
+                </div>
+            </section>
+
+            <section class="card">
+                <h2 class="text-lg font-semibold border-b border-slate-700 pb-2 text-cyan-400 mb-4">Environment</h2>
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="flex flex-col items-center">
+                        <span class="metric-label">Temperature</span>
+                        <span id="val-temp" class="metric-value">0.0 °C</span>
+                        <div class="w-full h-24 mt-2"><canvas id="gauge-temp"></canvas></div>
+                    </div>
+                    <div class="flex flex-col items-center">
+                        <span class="metric-label">Humidity</span>
+                        <span id="val-humidity" class="metric-value">0%</span>
+                        <div class="w-full h-24 mt-2"><canvas id="gauge-humidity"></canvas></div>
+                    </div>
+                </div>
+            </section>
+
+            <section class="card">
+                <h2 class="text-lg font-semibold border-b border-slate-700 pb-2 text-purple-400 mb-4">Controls</h2>
+                <div class="space-y-4">
+                    <div class="flex justify-between items-center p-3 bg-slate-850 rounded-lg">
+                        <div>
+                            <span class="block font-medium">System Mode</span>
+                            <span class="text-xs text-slate-400">Toggle ON for MANUAL, OFF for AUTO</span>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input type="checkbox" id="switch-mode" class="sr-only peer">
+                            <div class="w-14 h-7 bg-slate-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[4px] after:left-[4px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-600"></div>
+                        </label>
+                    </div>
+
+                    <div class="p-3 bg-slate-850 rounded-lg space-y-2">
+                        <div class="flex justify-between text-sm">
+                            <span class="font-medium">Servo Angle (Manual Only)</span>
+                            <span id="slider-val" class="font-bold text-purple-300">90°</span>
+                        </div>
+                        <input type="range" id="slider-servo" min="0" max="180" value="90" class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-purple-500">
+                    </div>
+
+                    <div class="flex justify-between items-center p-3 bg-slate-850 rounded-lg border border-dashed border-slate-700">
+                        <span class="metric-label">Current Servo Angle Status</span>
+                        <span id="text-servo-angle" class="text-lg font-bold text-purple-300">--°</span>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <script>
+        // --- Configuration Constants ---
+        const MQTT_BROKER = "wss://broker.hivemq.com:8884/mqtt"; // Using TLS Websocket port for modern browser security
+        const BASE_TOPIC = "SolarTurnning6769";
+
+        // --- Helper Function: Gauge Generator ---
+        function createGauge(canvasId, max, colorSegments, isDonut = false) {
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            return new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    datasets: [{
+                        data: [0, max],
+                        backgroundColor: colorSegments,
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    circumference: isDonut ? 360 : 180,
+                    rotation: isDonut ? 0 : -90,
+                    cutout: '75%',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false }, tooltip: { enabled: false } }
+                }
+            });
+        }
+
+        function updateGauge(chart, value, max) {
+            const val = Math.min(Math.max(parseFloat(value) || 0, 0), max);
+            chart.data.datasets[0].data = [val, max - val];
+            chart.update();
+        }
+
+        // --- Helper Function: Line Chart Generator ---
+        function createLineChart(canvasId, label, lineColor) {
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            return new Chart(ctx, {
+                type: 'line',
+                data: { labels: [], datasets: [{ label: label, data: [], borderColor: lineColor, tension: 0.1, fill: false, pointRadius: 0 }] },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { display: false },
+                        y: { grid: { color: '#334155' }, ticks: { color: '#94a3b8' } }
+                    }
+                }
+            });
+        }
+
+        function pushChartData(chart, value) {
+            const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            chart.data.labels.push(now);
+            chart.data.datasets[0].data.push(parseFloat(value));
+            if (chart.data.labels.length > 20) { // Retain historical points
+                chart.data.labels.shift();
+                chart.data.datasets[0].data.shift();
+            }
+            chart.update();
+        }
+
+        // --- Initialize Dashboard Elements ---
+        const gaugeVoltage = createGauge('gauge-voltage', 7, ['#00b500', '#e6e600']);
+        const gaugeCurrent = createGauge('gauge-current', 5, ['#00b500', '#ca3838']);
+        const gaugeBattery = createGauge('gauge-battery', 100, ['#ca3838', '#00b500'], true);
+        const gaugeTemp = createGauge('gauge-temp', 50, ['#1f77b4', '#ca3838']);
+        const gaugeHumidity = createGauge('gauge-humidity', 100, ['#1f77b4', '#005ce6']);
+
+        const chartPower = createLineChart('chart-power', 'Power (W)', '#1f77b4');
+        const chartWatthours = createLineChart('chart-watthours', 'Energy (W/s)', '#ff7f0e');
+
+        // --- MQTT Broker Client Lifecycle ---
+        const client = mqtt.connect(MQTT_BROKER);
+
+        const statusDot = document.getElementById('status-dot');
+        const statusText = document.getElementById('status-text');
+
+        client.on('connect', () => {
+            statusDot.className = "w-2.5 h-2.5 rounded-full bg-green-500";
+            statusText.textContent = "Connected";
+            
+            // Subscribing to all inputs from JSON
+            client.subscribe(`${BASE_TOPIC}/solar/voltage`);
+            client.subscribe(`${BASE_TOPIC}/solar/current`);
+            client.subscribe(`${BASE_TOPIC}/solar/power`);
+            client.subscribe(`${BASE_TOPIC}/solar/watthours`);
+            client.subscribe(`${BASE_TOPIC}/battery/percent`);
+            client.subscribe(`${BASE_TOPIC}/power/source`);
+            client.subscribe(`${BASE_TOPIC}/env/temperature`);
+            client.subscribe(`${BASE_TOPIC}/env/humidity`);
+            client.subscribe(`${BASE_TOPIC}/solar/servo_angle`);
+        });
+
+        client.on('close', () => {
+            statusDot.className = "w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse";
+            statusText.textContent = "Disconnected";
+        });
+
+        // --- Process Inbound Topics (Matches Node-RED flows & Parsing Rules) ---
+        client.on('message', (topic, payload) => {
+            const rawStr = payload.toString();
+            
+            if (topic === `${BASE_TOPIC}/solar/voltage`) {
+                const val = parseFloat(rawStr);
+                document.getElementById('val-voltage').textContent = `${val.toFixed(2)} V`;
+                updateGauge(gaugeVoltage, val, 7);
+            } 
+            else if (topic === `${BASE_TOPIC}/solar/current`) {
+                // Node-RED node parses float and divides by 1000.0 (mA to A conversion)
+                const val = parseFloat(rawStr) / 1000.0;
+                document.getElementById('val-current').textContent = `${val.toFixed(3)} A`;
+                updateGauge(gaugeCurrent, val, 5);
+            } 
+            else if (topic === `${BASE_TOPIC}/solar/power`) {
+                document.getElementById('text-power').textContent = `${rawStr} W`;
+                pushChartData(chartPower, rawStr);
+            } 
+            else if (topic === `${BASE_TOPIC}/solar/watthours`) {
+                document.getElementById('text-watthours').textContent = `${rawStr} W/s`;
+                pushChartData(chartWatthours, rawStr);
+            } 
+            else if (topic === `${BASE_TOPIC}/battery/percent`) {
+                const val = parseFloat(rawStr);
+                document.getElementById('val-battery').textContent = `${val}%`;
+                updateGauge(gaugeBattery, val, 100);
+            } 
+            else if (topic === `${BASE_TOPIC}/power/source`) {
+                document.getElementById('text-powersource').textContent = rawStr;
+            } 
+            else if (topic === `${BASE_TOPIC}/env/temperature`) {
+                const val = parseFloat(rawStr);
+                document.getElementById('val-temp').textContent = `${val.toFixed(1)} °C`;
+                updateGauge(gaugeTemp, val, 50);
+            } 
+            else if (topic === `${BASE_TOPIC}/env/humidity`) {
+                const val = parseFloat(rawStr);
+                document.getElementById('val-humidity').textContent = `${val}%`;
+                updateGauge(gaugeHumidity, val, 100);
+            } 
+            else if (topic === `${BASE_TOPIC}/solar/servo_angle`) {
+                document.getElementById('text-servo-angle').textContent = `${rawStr}°`;
+            }
+        });
+
+        // --- Process Outbound Controls (Publishing Interactivity) ---
+        
+        // Mode Switch
+        const modeSwitch = document.getElementById('switch-mode');
+        modeSwitch.addEventListener('change', (e) => {
+            const outValue = e.target.checked ? "MANUAL" : "AUTO";
+            client.publish(`${BASE_TOPIC}/control/mode`, outValue);
+        });
+
+        // Servo Angle Slider (Fires when you finish dragging - match "outs: end" setting)
+        const servoSlider = document.getElementById('slider-servo');
+        const sliderValDisplay = document.getElementById('slider-val');
+
+        servoSlider.addEventListener('input', (e) => {
+            sliderValDisplay.textContent = `${e.target.value}°`;
+        });
+
+        servoSlider.addEventListener('change', (e) => {
+            client.publish(`${BASE_TOPIC}/control/servo_angle`, e.target.value);
+        });
+    </script>
+</body>
+</html>
